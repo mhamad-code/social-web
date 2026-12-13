@@ -6,7 +6,7 @@ import { Icon } from "./components/icon";
 import { ErrorState, Spinner } from "./components/state";
 import { showToast } from "./components/toast";
 import { Link, matchPath, navigate, splitLocation, useLocationPath } from "./router";
-import { getMe, getUpdates, listUsers } from "./lib/api";
+import { getAdminReports, getMe, getUpdates, listUsers } from "./lib/api";
 import type { Updates, User } from "./lib/api/types";
 import { ApiError } from "./lib/api/client";
 import { AUTH_EXPIRED_EVENT, clearToken, getToken, setToken } from "./lib/session";
@@ -22,6 +22,7 @@ import { SearchPage } from "./pages/search";
 import { NotificationsPage } from "./pages/notifications";
 import { ChatsPage, ChatThreadPage } from "./pages/chats";
 import { SettingsPage } from "./pages/settings";
+import { AdminReportsPage } from "./pages/admin-reports";
 
 export function App() {
   const location = useLocationPath();
@@ -76,6 +77,9 @@ function Shell({ path, location, children }: { path: string; location: string; c
   const [updates, setUpdates] = useState<Updates>({});
   const [suggestions, setSuggestions] = useState<User[]>([]);
   const [query, setQuery] = useState("");
+  // The server answers 200 only for the administrator, so the link is shown
+  // after that answer. The page checks again on its own.
+  const [isAdmin, setIsAdmin] = useState(false);
   const { query: params } = splitLocation(location);
 
   const refreshUpdates = useCallback(() => {
@@ -92,21 +96,33 @@ function Shell({ path, location, children }: { path: string; location: string; c
   }, []);
 
   useEffect(() => {
+    let active = true;
+    getAdminReports()
+      .then(() => { if (active) setIsAdmin(true); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     setQuery(params.get("q") ?? "");
   }, [location]);
 
   const notificationCount = Number(updates.notifications ?? 0) || 0;
   const messageCount = (Number(updates.messages ?? 0) || 0) + (Number(updates.requests ?? 0) || 0);
 
-  const links = useMemo(() => [
-    { to: "/", label: "الرئيسية", icon: "home", badge: 0 },
-    { to: "/search", label: "استكشاف", icon: "search", badge: 0 },
-    { to: "/notifications", label: "الإشعارات", icon: "bell", badge: notificationCount },
-    { to: "/chats", label: "الرسائل", icon: "message", badge: messageCount },
-    { to: "/saved", label: "المحفوظات", icon: "bookmark", badge: 0 },
-    { to: `/u/${me.username}`, label: "ملفي", icon: "user", badge: 0 },
-    { to: "/settings", label: "الإعدادات", icon: "settings", badge: 0 },
-  ], [me.username, notificationCount, messageCount]);
+  const links = useMemo(() => {
+    const items = [
+      { to: "/", label: "الرئيسية", icon: "home", badge: 0 },
+      { to: "/search", label: "استكشاف", icon: "search", badge: 0 },
+      { to: "/notifications", label: "الإشعارات", icon: "bell", badge: notificationCount },
+      { to: "/chats", label: "الرسائل", icon: "message", badge: messageCount },
+      { to: "/saved", label: "المحفوظات", icon: "bookmark", badge: 0 },
+      { to: `/u/${me.username}`, label: "ملفي", icon: "user", badge: 0 },
+      { to: "/settings", label: "الإعدادات", icon: "settings", badge: 0 },
+    ];
+    if (isAdmin) items.splice(6, 0, { to: "/admin/reports", label: "إدارة البلاغات", icon: "flag", badge: 0 });
+    return items;
+  }, [me.username, notificationCount, messageCount, isAdmin]);
 
   const active = (to: string) => (to === "/" ? path === "/" : path === to || path.startsWith(`${to}/`));
   const isComposerPath = path === "/";
@@ -141,14 +157,14 @@ function Shell({ path, location, children }: { path: string; location: string; c
           ))}
         </nav>
         <button type="button" className="compose-link" onClick={focusComposer}>نشر منشور</button>
-        <AccountMenu />
+        <AccountMenu admin={isAdmin} />
       </aside>
 
       <main className="main">
         <header className="topbar">
           <Brand />
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <AccountMenu compact />
+            <AccountMenu compact admin={isAdmin} />
           </div>
         </header>
         {children}
@@ -201,6 +217,7 @@ function Routes({ path, location }: { path: string; location: string }) {
   if (path === "/notifications") return <NotificationsPage />;
   if (path === "/chats") return <ChatsPage />;
   if (path === "/settings") return <SettingsPage />;
+  if (path === "/admin/reports") return <AdminReportsPage />;
 
   const chat = matchPath("/chats/:username", path);
   if (chat) return <ChatThreadPage key={chat.username} username={chat.username} />;

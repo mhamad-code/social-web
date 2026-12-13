@@ -1,4 +1,4 @@
-import { REQUEST_BASE, apiRequest, toForm, toPage, unwrapData } from "./client";
+import { ApiError, REQUEST_BASE, apiRequest, toForm, toPage, unwrapData } from "./client";
 import type { AuthResult, Id, Message, Post, RegisterResult, Updates, User } from "./types";
 import { getToken } from "../session";
 
@@ -233,4 +233,40 @@ export type ReportType = "post" | "comment" | "user" | "message";
 
 export function report(input: { type: ReportType; target: string | number; reason: string }) {
   return apiRequest<unknown>("/reports", { method: "POST", json: input });
+}
+
+// ---------- Admin (server checks the token against its ADMIN value) ----------
+
+export type AdminReport = {
+  id: Id;
+  from: string;
+  type: string;
+  target: string;
+  reason: string;
+  created_at?: string;
+};
+
+// GET /admin/reports answers { data: [...] }. A 403 means the account is not
+// the administrator, so an unexpected shape must not look like an empty list.
+function readReports(payload: unknown): AdminReport[] {
+  if (Array.isArray(payload)) return payload as AdminReport[];
+  const data = (payload as { data?: unknown } | null)?.data;
+  if (Array.isArray(data)) return data as AdminReport[];
+  throw new ApiError(0, "تعذّر قراءة قائمة البلاغات من الخادم.");
+}
+
+export function getAdminReports() {
+  return apiRequest<unknown>("/admin/reports").then(readReports);
+}
+
+export function deleteAdminReport(id: Id) {
+  return apiRequest<unknown>(`/admin/reports/${encodeURIComponent(String(id))}`, { method: "DELETE" });
+}
+
+export function banUser(username: string) {
+  return apiRequest<unknown>(`/admin/users/${encodeURIComponent(username)}/ban`, { method: "POST" });
+}
+
+export function unbanUser(username: string) {
+  return apiRequest<unknown>(`/admin/users/${encodeURIComponent(username)}/ban`, { method: "DELETE" });
 }

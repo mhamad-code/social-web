@@ -349,6 +349,36 @@ input, textarea, select { font: inherit; color: inherit; }
 .chat-options label { display: inline-flex; align-items: center; gap: 6px; }
 .chat-options select { border: 1px solid var(--x-border); border-radius: 8px; background: #0a0a0a; padding: 4px 8px; font-size: 12px; }
 
+/* ---------- Admin reports ---------- */
+
+.report-list { display: flex; flex-direction: column; }
+.report-card {
+  display: flex; flex-direction: column; gap: 10px;
+  border-bottom: 1px solid var(--x-border); padding: 14px 16px;
+}
+.report-card:hover { background: rgb(255 255 255 / 2%); }
+.report-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.report-id { color: var(--x-muted); font-family: ui-monospace, monospace; font-size: 12px; }
+.report-date { margin-inline-start: auto; color: var(--x-muted); font-size: 12px; }
+.chip {
+  display: inline-flex; align-items: center; border-radius: 999px; padding: 2px 10px;
+  border: 1px solid var(--x-border); background: var(--x-surface); font-size: 12px; font-weight: 700;
+}
+.chip-post { border-color: rgb(29 155 240 / 45%); background: var(--x-blue-soft); color: #9ed4f7; }
+.chip-comment { border-color: rgb(0 186 124 / 45%); background: rgb(0 186 124 / 12%); color: #7ee2c0; }
+.chip-user { border-color: rgb(255 182 32 / 45%); background: rgb(255 182 32 / 12%); color: #f6d18a; }
+.chip-message { border-color: rgb(184 171 255 / 45%); background: rgb(184 171 255 / 12%); color: #cfc6ff; }
+.report-facts { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 0; }
+.report-facts div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.report-facts dt { color: var(--x-muted); font-size: 12px; }
+.report-facts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.report-target { font-family: ui-monospace, monospace; }
+.report-reason {
+  border-inline-start: 3px solid var(--x-border); padding: 4px 10px;
+  font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* ---------- Dropdown ---------- */
 
 .dropdown { position: relative; }
@@ -454,6 +484,9 @@ input, textarea, select { font: inherit; color: inherit; }
 }
 
 @media (max-width: 480px) {
+  .report-card { padding: 12px; }
+  .report-date { margin-inline-start: 0; width: 100%; }
+  .report-actions .btn { flex: 1; }
   .post { padding: 12px; gap: 10px; }
   .post-text { font-size: 14.5px; }
   .composer { padding: 12px; }
