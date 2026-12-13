@@ -1,109 +1,187 @@
+import { useState, type FormEvent } from "react";
 import { AuthHero } from "../components/auth-hero";
+import { Avatar } from "../components/avatar";
 import { Icon } from "../components/icon";
-import { Button } from "../components/ui/button";
-import { Input } from "../components/ui/input";
-import { Turnstile, type TurnstileHandle } from "../components/turnstile";
 import { Brand } from "../brand";
-import { useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { authConfig, supabase } from "../lib/supabase";
-import { api } from "../lib/api";
-import type { Me } from "../../shared/types";
-import { ErrorNotice, SuccessNotice, errorMessage } from "../ui";
+import { ErrorNotice } from "../components/state";
+import { showToast } from "../components/toast";
+import { login, register, resetPassword } from "../lib/api";
+import { useAction } from "../lib/hooks";
+import { setToken } from "../lib/session";
 
-// Turn Supabase auth failures into short Turkish copy the person can act on.
-function authErrorMessage(error: { code?: string; message: string }, signup: boolean) {
-  const text = `${error.code ?? ""} ${error.message}`.toLowerCase();
-  if (text.includes("invitation")) return "Davet kodu geçersiz, kullanılmış veya süresi dolmuş. Yeni bir kodla tekrar dene.";
-  if (text.includes("email_not_confirmed") || text.includes("email not confirmed")) return "E-postan henüz doğrulanmadı. Gelen kutundaki doğrulama bağlantısını aç.";
-  if (text.includes("invalid_credentials") || text.includes("invalid login")) return "E-posta veya şifre hatalı.";
-  if (text.includes("weak_password") || text.includes("password should be")) return "Şifre çok zayıf. En az 8 karakter kullan.";
-  if (text.includes("already registered") || text.includes("user_already_exists")) return "Bu e-posta ile bir hesap zaten var. Giriş yapmayı dene.";
-  if (text.includes("rate limit") || text.includes("rate_limit") || text.includes("too many")) return "Çok fazla deneme yapıldı. Birkaç dakika sonra tekrar dene.";
-  if (text.includes("captcha")) return "Güvenlik doğrulaması başarısız. Kutuyu yenileyip tekrar dene.";
-  return signup ? "Kayıt tamamlanamadı. Davet kodunu ve bilgilerini kontrol et." : "Giriş yapılamadı. E-posta ve şifreni kontrol et.";
-}
+type Mode = "signin" | "signup" | "reset";
 
-export function AuthPage({ signup = false }: { signup?: boolean }) {
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState(""), [captchaToken, setCaptchaToken] = useState("");
-  // Remembered after sign-up so the confirmation mail can be requested again
-  // without retyping the address.
-  const [pendingEmail, setPendingEmail] = useState(""), [resending, setResending] = useState(false);
-  const turnstile = useRef<TurnstileHandle>(null);
-  const inviteInput = useRef<HTMLInputElement>(null);
-  const passwordInput = useRef<HTMLInputElement>(null);
-  const siteKey = authConfig.turnstileSiteKey;
-  // Keep the e-mail so a retry is one field away; clear the password and the spent invite.
-  function clearSecrets() {
-    if (inviteInput.current) inviteInput.current.value = "";
-    if (passwordInput.current) passwordInput.current.value = "";
+export function AuthPage({ onSignedIn }: { onSignedIn: (token: string) => void }) {
+  const [mode, setMode] = useState<Mode>("signin");
+  const [recovery, setRecovery] = useState<{ token: string; code: string } | null>(null);
+
+  if (recovery) {
+    return (
+      <div className="auth">
+        <div className="auth-visual"><AuthHero /></div>
+        <div className="auth-panel">
+          <Brand />
+          <h1>احفظ رمز الاستعادة</h1>
+          <p className="hint">هذا الرمز يظهر مرة واحدة فقط. استخدمه مع اسم المستخدم لاستعادة الحساب إذا نسيت كلمة السر.</p>
+          <div className="recovery-code">
+            <span>{recovery.code}</span>
+            <button type="button" className="icon-btn" aria-label="نسخ رمز الاستعادة" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(recovery.code);
+                showToast("تم نسخ رمز الاستعادة.");
+              } catch {
+                showToast("تعذّر النسخ. اكتب الرمز يدوياً.");
+              }
+            }}><Icon name="copy" size={18} /></button>
+          </div>
+          <button type="button" className="btn btn-primary btn-block" onClick={() => onSignedIn(recovery.token)}>بدء الاستخدام</button>
+        </div>
+      </div>
+    );
   }
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const data = new FormData(event.currentTarget); setError(""); setMessage("");
-    if (siteKey && !captchaToken) { setError("Devam etmek için güvenlik doğrulamasını tamamla."); return; }
-    setBusy(true);
-    try {
-      const credentials = { email: String(data.get("email")), password: String(data.get("password")) };
-      const result = signup
-        ? await supabase.auth.signUp({ ...credentials, options: { emailRedirectTo: `${location.origin}/auth/confirm`, data: { invite_code: String(data.get("invite")).trim() }, ...(captchaToken ? { captchaToken } : {}) } })
-        : await supabase.auth.signInWithPassword({ ...credentials, options: captchaToken ? { captchaToken } : undefined });
-      if (result.error) throw new Error(authErrorMessage(result.error, signup));
-      if (signup && !result.data.session) { clearSecrets(); setPendingEmail(credentials.email); setMessage("Kaydını tamamlamak için e-postana gelen doğrulama bağlantısını aç."); }
-      else if (signup) await navigate({ to: "/onboarding", replace: true });
-      else {
-        // Signing in should land where the account is: unfinished profiles finish
-        // onboarding first instead of flashing the feed.
-        const me = await api<Me>("/me").catch(() => null);
-        await navigate({ to: me && !me.profile.onboarded ? "/onboarding" : "/", replace: true });
-      }
-    } catch (e) {
-      clearSecrets();
-      // Turnstile tokens are single-use; a failed attempt needs a fresh challenge.
-      setCaptchaToken(""); turnstile.current?.reset();
-      setError(errorMessage(e));
-    } finally { setBusy(false); }
-  }
-  // The first mail may land in spam or never arrive; Supabase rate-limits this
-  // endpoint, so a repeated click just shows the shared "too many" copy.
-  async function resendConfirmation() {
-    if (!pendingEmail || resending) return;
-    setError(""); setMessage("");
-    if (siteKey && !captchaToken) { setError("Yeniden göndermek için güvenlik doğrulamasını tamamla."); return; }
-    setResending(true);
-    try {
-      const { error: resendError } = await supabase.auth.resend({ type: "signup", email: pendingEmail, options: { emailRedirectTo: `${location.origin}/auth/confirm`, ...(captchaToken ? { captchaToken } : {}) } });
-      if (resendError) throw resendError;
-      setMessage("Doğrulama e-postası yeniden gönderildi. Gelen kutunu ve spam klasörünü kontrol et.");
-    } catch (e) { setError(authErrorMessage(e as { code?: string; message: string }, true)); }
-    finally { setCaptchaToken(""); turnstile.current?.reset(); setResending(false); }
-  }
-  return <main className="auth-layout">
-    <div className="auth-intro">
-      <Brand />
-      <h1>Birlikte daha<br />fazla şey <span className="auth-accent">paylaş.</span></h1>
-      <p className="muted auth-lead">İnsanlarla tanış, topluluklara katıl ve sohbeti başlat.</p>
-      <ul className="auth-points">
-        <li><Icon name="community" size={18} />Topluluklar</li>
-        <li><Icon name="reply" size={18} />Sohbetler</li>
-        <li><Icon name="job" size={18} />İlanlar</li>
-        <li><Icon name="article" size={18} />Makaleler</li>
-      </ul>
-      <AuthHero />
+
+  return (
+    <div className="auth">
+      <div className="auth-visual"><AuthHero /></div>
+      <div className="auth-panel">
+        <Brand />
+        <h1>{mode === "signup" ? "أنشئ حسابك الآن." : mode === "reset" ? "استعد حسابك." : "مرحباً بعودتك."}</h1>
+        <div className="auth-tabs" role="tablist" aria-label="نوع الدخول">
+          <button type="button" role="tab" aria-selected={mode === "signin"} className={mode === "signin" ? "active" : ""} onClick={() => setMode("signin")}>دخول</button>
+          <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "active" : ""} onClick={() => setMode("signup")}>حساب جديد</button>
+          <button type="button" role="tab" aria-selected={mode === "reset"} className={mode === "reset" ? "active" : ""} onClick={() => setMode("reset")}>استعادة</button>
+        </div>
+        {mode === "signin" && <SignInForm onSignedIn={onSignedIn} />}
+        {mode === "signup" && <SignUpForm onDone={setRecovery} />}
+        {mode === "reset" && <ResetForm onDone={setRecovery} />}
+      </div>
     </div>
-    <section className="panel auth-card"><p className="eyebrow">{signup ? "DAVETLİSİN" : "TEKRAR MERHABA"}</p><h2>{signup ? "Hesabını oluştur" : "Giriş yap"}</h2>
-      <p className="muted">{signup ? "social-web'e yalnızca geçerli bir davet koduyla katılabilirsin." : "Sohbet kaldığı yerden devam ediyor."}</p>
-      <form className="stack" onSubmit={submit}>
-        {signup && <label><span>Davet kodu</span><Input ref={inviteInput} name="invite" required minLength={24} maxLength={128} autoComplete="off" spellCheck={false} /></label>}
-        <label><span>E-posta</span><Input name="email" type="email" required autoComplete="email" /></label>
-        <label><span>Şifre</span><Input ref={passwordInput} name="password" type="password" required minLength={8} autoComplete={signup ? "new-password" : "current-password"} /></label>
-        {siteKey && <div className="turnstile-slot"><Turnstile ref={turnstile} siteKey={siteKey} onToken={setCaptchaToken} onError={setError} action={signup ? "signup" : "login"} /></div>}
-        <Button className="bg-primary-500" aria-busy={busy} disabled={busy || (!!siteKey && !captchaToken)}>{busy ? <><span className="button-spinner" aria-hidden="true" /><span className="sr-only">Gönderiliyor</span></> : siteKey && !captchaToken ? "Doğrulama bekleniyor…" : signup ? "Davetle katıl" : "Giriş yap"}</Button>
-        <ErrorNotice message={error} /><SuccessNotice message={message} />
-        {signup && pendingEmail && <button type="button" className="auth-resend" disabled={resending || busy} onClick={() => void resendConfirmation()}>{resending ? "Gönderiliyor…" : "Doğrulama e-postasını tekrar gönder"}</button>}
-      </form>
-      <div className="auth-switch"><span>{signup ? "Zaten hesabın var mı?" : "Davet kodun mu var?"}</span><Link to={signup ? "/sign-in" : "/sign-up"}>{signup ? "Giriş yap" : "Davetle katıl"}</Link></div>
-    </section>
-  </main>;
+  );
 }
-export function ConfirmPage() { return <main className="page-state"><p>Hesabın doğrulanıyor…</p></main>; }
+
+function SignInForm({ onSignedIn }: { onSignedIn: (token: string) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const action = useAction();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const result = await action.run(async () => {
+      const data = await login(username.trim(), password);
+      if (!data?.token) throw new Error("لم يُرجع الخادم رمز دخول صالح.");
+      setToken(data.token);
+      setPassword("");
+      onSignedIn(data.token);
+    });
+    if (result) showToast("تم تسجيل الدخول بنجاح.");
+  }
+
+  return (
+    <form className="form auth-card" onSubmit={submit}>
+      <div className="field">
+        <label htmlFor="login-username">اسم المستخدم</label>
+        <input id="login-username" className="input" value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" required dir="ltr" />
+      </div>
+      <div className="field">
+        <label htmlFor="login-password">كلمة السر</label>
+        <input id="login-password" className="input" type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="current-password" required dir="ltr" />
+      </div>
+      <ErrorNotice message={action.error} />
+      <button type="submit" className="btn btn-primary btn-block" disabled={action.busy || !username.trim() || !password}>{action.busy ? "جارٍ الدخول…" : "تسجيل الدخول"}</button>
+      <p className="hint">هل نسيت كلمة السر؟ استخدم تبويب الاستعادة مع رمز الاستعادة الخاص بك.</p>
+    </form>
+  );
+}
+
+function SignUpForm({ onDone }: { onDone: (value: { token: string; code: string }) => void }) {
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [image, setImage] = useState<File | null>(null);
+  const [preview, setPreview] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const action = useAction();
+
+  function chooseImage(file: File | null) {
+    if (preview) URL.revokeObjectURL(preview);
+    setImage(file);
+    setPreview(file ? URL.createObjectURL(file) : "");
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (password.length < 6) {
+      setPasswordError("استخدم 6 أحرف على الأقل لكلمة السر.");
+      return;
+    }
+    setPasswordError("");
+    await action.run(async () => {
+      const data = await register({ username: username.trim(), password, name: name.trim(), image });
+      if (!data?.token) throw new Error("لم يُرجع الخادم رمز دخول صالح.");
+      onDone({ token: data.token, code: data.recovery_code || "" });
+    });
+  }
+
+  return (
+    <form className="form auth-card" onSubmit={submit}>
+      <div className="form-row" style={{ alignItems: "center" }}>
+        <Avatar src={preview || null} name={name} username={username} size={56} />
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="signup-image">صورة الحساب (اختياري)</label>
+          <input id="signup-image" className="input" type="file" accept="image/*" onChange={event => chooseImage(event.target.files?.[0] ?? null)} />
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="signup-name">الاسم</label>
+        <input id="signup-name" className="input" value={name} onChange={event => setName(event.target.value)} required maxLength={60} />
+      </div>
+      <div className="field">
+        <label htmlFor="signup-username">اسم المستخدم</label>
+        <input id="signup-username" className="input" value={username} onChange={event => setUsername(event.target.value.replace(/\s/g, ""))} required minLength={3} maxLength={30} dir="ltr" autoComplete="username" />
+        <span className="hint">حروف وأرقام بدون مسافات.</span>
+      </div>
+      <div className="field">
+        <label htmlFor="signup-password">كلمة السر</label>
+        <input id="signup-password" className="input" type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} autoComplete="new-password" dir="ltr" />
+        {passwordError && <span className="error-text">{passwordError}</span>}
+      </div>
+      <ErrorNotice message={action.error} />
+      <button type="submit" className="btn btn-primary btn-block" disabled={action.busy || !name.trim() || !username.trim() || !password}>{action.busy ? "جارٍ الإنشاء…" : "إنشاء الحساب"}</button>
+    </form>
+  );
+}
+
+function ResetForm({ onDone }: { onDone: (value: { token: string; code: string }) => void }) {
+  const [username, setUsername] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const action = useAction();
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    await action.run(async () => {
+      const data = await resetPassword({ username: username.trim(), code: code.trim(), password });
+      if (!data?.token) throw new Error("لم يُرجع الخادم رمز دخول صالح.");
+      onDone({ token: data.token, code: data.recovery_code || "" });
+    });
+  }
+
+  return (
+    <form className="form auth-card" onSubmit={submit}>
+      <div className="field">
+        <label htmlFor="reset-username">اسم المستخدم</label>
+        <input id="reset-username" className="input" value={username} onChange={event => setUsername(event.target.value)} required dir="ltr" autoComplete="username" />
+      </div>
+      <div className="field">
+        <label htmlFor="reset-code">رمز الاستعادة</label>
+        <input id="reset-code" className="input" value={code} onChange={event => setCode(event.target.value)} required dir="ltr" autoComplete="one-time-code" />
+      </div>
+      <div className="field">
+        <label htmlFor="reset-password">كلمة السر الجديدة</label>
+        <input id="reset-password" className="input" type="password" value={password} onChange={event => setPassword(event.target.value)} required minLength={6} autoComplete="new-password" dir="ltr" />
+      </div>
+      <ErrorNotice message={action.error} />
+      <button type="submit" className="btn btn-primary btn-block" disabled={action.busy || !username.trim() || !code.trim() || password.length < 6}>{action.busy ? "جارٍ الاستعادة…" : "استعادة الحساب"}</button>
+    </form>
+  );
+}

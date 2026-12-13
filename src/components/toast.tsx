@@ -11,11 +11,9 @@ export function showToast(message: string) {
 
 export function ToastViewport() {
   const [toast, setToast] = useState<Toast | null>(null);
-  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     function receive(event: Event) {
-      setPaused(false);
       setToast((event as CustomEvent<Toast>).detail);
     }
     window.addEventListener(TOAST_EVENT, receive);
@@ -24,22 +22,21 @@ export function ToastViewport() {
 
   useEffect(() => {
     if (!toast) return;
-    const timeout = paused ? undefined : window.setTimeout(() => setToast(null), 4000);
-    function dismiss(event: KeyboardEvent) {
-      if (event.key === "Escape") setToast(null);
-    }
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      window.clearTimeout(timeout);
-      window.removeEventListener("keydown", dismiss);
-    };
-  }, [toast, paused]);
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
-  return <div className="app-toast-region" role="status" aria-live="polite" aria-atomic="true">
-    {toast && <div key={toast.id} className="app-toast" onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
-      <Icon name="check" size={18} />
-      <span>{toast.message}</span>
-      <button type="button" aria-label="Bildirimi kapat" onClick={() => setToast(null)}><Icon name="close" size={18} /></button>
-    </div>}
-  </div>;
+  return (
+    <div className="toast-region" role="status" aria-live="polite">
+      {toast && (
+        <div className="toast">
+          <Icon name="check" size={18} />
+          <span>{toast.message}</span>
+          <button type="button" aria-label="إغلاق التنبيه" onClick={() => setToast(null)}>
+            <Icon name="close" size={16} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }

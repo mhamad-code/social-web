@@ -10,7 +10,7 @@
     "skipLibCheck": true,
     "esModuleInterop": true,
     "allowImportingTsExtensions": true,
-    "types": ["bun", "vite/client"]
+    "types": ["vite/client"]
   },
-  "include": ["src", "server", "shared", "scripts", "tests", "worker", "vite.config.ts", "drizzle.config.ts"]
+  "include": ["src", "vite.config.ts"]
 }
