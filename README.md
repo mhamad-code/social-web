@@ -69,6 +69,20 @@ adds the token, keeps JSON and `FormData` bodies apart, reads the documented
 `{ message }` error body, and turns `{ data, meta: { last_page } }` into a page
 object. A `401` clears the stored token and returns the app to the login screen.
 
+## Deploy
+
+The site is live at **https://mhamad-code.github.io/social-web/**
+
+```bash
+bun run build:pages                         # builds with the /social-web/ base
+cd dist && git init -b gh-pages && git add -A
+git commit -m "deploy: GitHub Pages build"
+git push -f https://github.com/mhamad-code/social-web.git gh-pages
+```
+
+The build also writes `404.html`, so a deep link such as `/social-web/profile/name`
+loads the app instead of a GitHub Pages error.
+
 ## Origin requirement
 
 The API sends `Access-Control-Allow-Origin: https://mhamad-code.github.io`
